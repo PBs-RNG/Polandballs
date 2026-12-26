@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PB's RNG</title>
-<meta name="pbrng-build" content="d41b400f579f">
+<meta name="pbrng-build" content="7839f3e94ba5">
 <meta name="claude:search" content="PB's RNG。ポーランドボール風のガチャ(ロール)ゲーム。ロールで国のボールを引き、1/Nの確率とレア度が表示される。集めた国のボールでその国の名物(コロッセオなど)をクラフトするとラックが上がり、珍しい国が出やすくなる。5分ごとに気候(熱帯・乾燥帯・温帯・亜寒帯・寒帯)が変わり、その気候の国が出やすくなる。">
 <style>
 :root{
@@ -1241,7 +1241,17 @@ $('mtoggle').onclick=()=>setMenu($('menu').dataset.open!=='1');
 const SC_C=["denmark", "moldova", "ireland", "slovakia", "hungary", "nauru", "slovenia", "tuvalu", "estonia", "albania", "marshall", "latvia", "maldives", "palau", "lithuania", "kiribati", "bosnia", "micronesia", "brunei", "luxembourg", "tonga", "bahrain", "stkitts", "bulgaria", "dominica", "montenegro", "bhutan", "seychelles", "stvincent", "grenada", "romania", "saotome", "antigua", "northmacedonia", "stlucia", "comoros", "qatar", "samoa", "kosovo", "vanuatu", "capeverde", "singapore", "solomon", "djibouti", "peru", "belize", "gambia", "timorleste", "suriname", "lebanon", "nigeria", "barbados", "armenia", "eswatini", "georgia", "fiji", "lesotho", "sanmarino", "palestine", "monaco", "kuwait", "mauritius", "bahamas", "guineabissau", "colombia", "uae", "eqguinea", "guyana", "oman", "gabon", "vatican", "croatia", "malta", "norway", "jamaica", "botswana", "trinidad", "liechtenstein", "namibia", "jordan", "haiti", "andorra", "nicaragua", "liberia", "elsalvador", "azerbaijan", "iceland", "honduras", "sierraleone", "png", "togo", "cyprus", "thailand", "paraguay", "cambodia", "eritrea", "laos", "burundi", "mongolia", "serbia", "israel", "car", "benin", "congo", "kyrgyzstan", "malawi", "tajikistan", "greece", "turkmenistan", "nepal", "mauritania", "srilanka", "bolivia", "rwanda", "somalia", "northkorea", "chad", "libya", "syria", "ukraine", "yemen", "niger", "southsudan", "guinea", "madagascar", "mali", "burkinafaso", "zambia", "senegal", "egypt", "zimbabwe", "uruguay", "costarica", "ivorycoast", "portugal", "cameroon", "iraq", "tunisia", "panama", "uganda", "finland", "mozambique", "afghanistan", "guatemala", "angola", "austria", "ghana", "uzbekistan", "dominican", "tanzania", "belarus", "kazakhstan", "sudan", "ecuador", "switzerland", "drc", "malaysia", "sweden", "myanmar", "algeria", "taiwan", "vietnam", "morocco", "philippines", "venezuela", "belgium", "kenya", "netherlands", "bangladesh", "poland", "ethiopia", "newzealand", "southafrica", "scotland", "czech", "chile", "cuba", "argentina", "saudi", "australia", "canada", "england", "mexico", "spain", "italy", "korea", "turkey", "iran", "brazil", "france", "pakistan", "indonesia", "germany", "japan", "uk", "india", "eu", "russia", "china", "commonwealth", "usa"];
 const SC_I=["af_sahara", "pyramid", "parthenon", "windmill", "matterhorn", "bluemosque", "colosseum", "sagrada", "angelfall", "gyeongbok"];
 const scZip=async(b,T)=>new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new T('deflate-raw'))).arrayBuffer());
-const scSum=b=>b.reduce((a,x)=>(a*31+x)&65535,7);
+/* 改ざん防止の署名(鍵つきハッシュ2本=約8バイト)。鍵を知らないと正しい署名を作れない */
+const SC_KEY='pb-rng:Zq7!vK2#mR9$xL4';
+const scH=(b,seed)=>{let h1=0xdeadbeef^seed,h2=0x41c6ce57^seed;const k=SC_KEY;
+  for(let i=0;i<k.length;i++){const c=k.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677);}
+  for(let i=0;i<b.length;i++){const c=b[i];h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677);h1^=h1>>>13;h2^=h2>>>15;}
+  for(let i=0;i<k.length;i++){const c=k.charCodeAt(i);h1=Math.imul(h1^c,2246822519);h2=Math.imul(h2^c,3266489917);}
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+  h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return [h1>>>24,h1>>>16&255,h1>>>8&255,h1&255,h2>>>24,h2>>>16&255,h2>>>8&255,h2&255];};
+const scSig=b=>{const a=scH(b,1),c=scH(Uint8Array.from([...b,...a]),2);return a.map((x,i)=>x^c[(i+3)%8]);};
+const scEq=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
 async function packSave(){
   const o=JSON.parse(JSON.stringify(S)),out=[];
   const num=n=>{while(n>127){out.push(n%128+128);n=Math.floor(n/128);}out.push(n);};
@@ -1254,18 +1264,18 @@ async function packSave(){
   new TextEncoder().encode(JSON.stringify(o)).forEach(x=>out.push(x));
   let body=new Uint8Array(out),z=0;
   if(window.CompressionStream){const c=await scZip(body,CompressionStream);if(c.length<body.length){body=c;z=1;}}
-  const sum=scSum(body),len=body.length,all=[z,len>>16&255,len>>8&255,len&255,sum>>8,sum&255,...body];
+  const sig=scSig(body),len=body.length,all=[z,len>>16&255,len>>8&255,len&255,...sig,...body];
   /* 漢字1文字に14ビットを詰める */
   let acc=0,bits=0,t='';
   for(const x of all){acc=(acc<<8)|x;bits+=8;if(bits>=14){bits-=14;t+=String.fromCharCode(0x4E00+((acc>>bits)&16383));acc&=(1<<bits)-1;}}
   if(bits)t+=String.fromCharCode(0x4E00+((acc<<(14-bits))&16383));
-  return 'P2:'+t;
+  return 'P3:'+t;
 }
 async function unpackSave(code){
-  const t=code.replace(/\s/g,'').replace(/^P2[:：]/,''),all=[];let acc=0,bits=0;
+  const t=code.replace(/\s/g,'').replace(/^P3[:：]/,''),all=[];let acc=0,bits=0;
   for(const ch of t){const v=ch.charCodeAt(0)-0x4E00;if(v<0||v>16383)throw 0;acc=(acc<<14)|v;bits+=14;while(bits>=8){bits-=8;all.push((acc>>bits)&255);}acc&=(1<<bits)-1;}
-  const len=all[1]*65536+all[2]*256+all[3];let body=new Uint8Array(all.slice(6,6+len));
-  if(body.length!==len||scSum(body)!==all[4]*256+all[5])throw 0;
+  const len=all[1]*65536+all[2]*256+all[3];let body=new Uint8Array(all.slice(12,12+len));
+  if(body.length!==len||!scEq(scSig(body),all.slice(4,12)))throw 0;
   if(all[0])body=await scZip(body,DecompressionStream);
   let p=0;const num=()=>{let n=0,m=1,x;do{x=body[p++];n+=(x&127)*m;m*=128;}while(x>127);return n;};
   const cs=SC_C.map(num),is=SC_I.map(num),o=JSON.parse(new TextDecoder().decode(body.slice(p)));
@@ -1292,7 +1302,8 @@ $('impbtn').onclick=async()=>{
   restoring=true;
   try{
     const raw=$('savecode').value.trim();
-    const o=/^P2[:：]/.test(raw)?await unpackSave(raw):JSON.parse(decodeURIComponent(escape(atob(raw.replace(/^PBRNG1:/,'')))));
+    if(!/^P3[:：]/.test(raw))throw 0; /* 署名のない古い形式は受け付けない */
+    const o=await unpackSave(raw);
     if(!o||typeof o!=='object'||typeof o.rolls!=='number')throw 0;
     S=Object.assign(defState(),o);migrate();save();
     try{localStorage.setItem(RESTORE_KEY,today());}catch(e){}
